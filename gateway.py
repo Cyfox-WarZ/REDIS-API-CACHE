@@ -4,7 +4,7 @@ import json
 import logging
 import os
 from collections import Counter
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from threading import Lock
 
 import httpx
@@ -66,7 +66,9 @@ def cacheable(result):
     report = result['citation_report']
     return (not result['missing'] and result['source_count'] > 0
             and report.get('has_citations') is True
-            and report.get('all_citations_valid') is True)
+            and report.get('all_citations_valid') is True
+            and report.get('numeric_grounding_passed') is True
+            and report.get('answer_rejected') is False)
 
 
 class Gateway:
@@ -76,6 +78,8 @@ class Gateway:
         self.redis, self.upstream, self.version, self.ttl = redis, upstream, version, ttl
         self.counts = Counter()
         self.lock = Lock()
+        self.key_locks = {}
+        self.key_locks_guard = Lock()
 
     def bump(self, key):
         with self.lock:
@@ -83,7 +87,7 @@ class Gateway:
 
     def stats(self):
         with self.lock:
-            stats = {k: self.counts[k] for k in ('hits', 'misses', 'bypasses', 'redis_errors', 'upstream_requests', 'upstream_errors', 'stores', 'uncacheable')}
+            stats = {k: self.counts[k] for k in ('hits', 'misses', 'bypasses', 'redis_errors', 'upstream_requests', 'upstream_errors', 'stores', 'uncacheable', 'corrupt_entries')}
         total = stats['hits'] + stats['misses'] + stats['bypasses']
         return {**stats, 'requests': total, 'hit_rate': stats['hits'] / total if total else 0.0, 'scope': 'this gateway process since startup'}
 
@@ -106,13 +110,37 @@ class Gateway:
             raise HTTPException(502, 'Invalid upstream response')
         return data
 
+    @contextmanager
+    def single_flight(self, key):
+        with self.key_locks_guard:
+            entry = self.key_locks.setdefault(key, [Lock(), 0])
+            entry[1] += 1
+
+        try:
+            with entry[0]:
+                yield
+        finally:
+            with self.key_locks_guard:
+                entry[1] -= 1
+                if entry[1] == 0:
+                    del self.key_locks[key]
+
     def query(self, query):
+        key = cache_key(query, self.version)
+        with self.single_flight(key):
+            return self._query(query)
+
+    def _query(self, query):
         key = cache_key(query, self.version)
         status = 'MISS'
         try:
             raw = self.redis.get(key)
             if raw is not None:
-                cached = json.loads(raw)
+                try:
+                    cached = json.loads(raw)
+                except (ValueError, UnicodeError, TypeError):
+                    cached = None
+                    self.bump('corrupt_entries')
                 if cacheable(cached) and cached['question'] == query.question:
                     self.bump('hits')
                     return cached, 'HIT'

@@ -18,7 +18,7 @@ class FakeRedis:
 PAYLOAD = {'question': 'Revenue?', 'tickers': ['AAPL'], 'years': [2024]}
 
 def answer(payload):
-    return {'question': payload['question'], 'answer': '391035 [S1]', 'sources': [{'page': 1}], 'source_count': 1, 'missing': [], 'detected_metrics': ['revenue'], 'citation_report': {'has_citations': True, 'all_citations_valid': True}}
+    return {'question': payload['question'], 'answer': '391035 [S1]', 'sources': [{'page': 1}], 'source_count': 1, 'missing': [], 'detected_metrics': ['revenue'], 'citation_report': {'has_citations': True, 'all_citations_valid': True, 'numeric_grounding_passed': True, 'answer_rejected': False}}
 
 @pytest.fixture
 def setup():
@@ -99,3 +99,71 @@ def test_corrupt_cache(setup):
     c, cache, _, g = setup
     cache.set(cache_key(Query(**PAYLOAD),g.version),'not-json',ex=60)
     assert c.post('/query', json=PAYLOAD).status_code == 200
+
+@pytest.mark.parametrize("field,value", [
+    ("numeric_grounding_passed", False),
+    ("answer_rejected", True),
+    ("numeric_grounding_passed", None),
+    ("answer_rejected", None),
+])
+def test_unverified_not_cacheable(field, value):
+    from gateway import cacheable
+
+    result = answer(PAYLOAD)
+    result["citation_report"][field] = value
+
+    assert not cacheable(result)
+
+
+def test_corrupt_entry_recovers(setup):
+    c, cache, state, g = setup
+
+    key = cache_key(Query(**PAYLOAD), g.version)
+    cache.set(key, "invalid-json", ex=60)
+
+    assert c.post(
+        "/query", json=PAYLOAD
+    ).headers["X-Cache"] == "MISS"
+
+    assert c.post(
+        "/query", json=PAYLOAD
+    ).headers["X-Cache"] == "HIT"
+
+    assert state["calls"] == 1
+    assert g.stats()["corrupt_entries"] == 1
+
+
+def test_concurrent_identical_requests():
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    import json
+
+    cache = FakeRedis()
+    calls = []
+    barrier = Barrier(10)
+
+    def handler(request):
+        calls.append(1)
+        time.sleep(0.1)
+        return httpx.Response(
+            200, json=answer(json.loads(request.content))
+        )
+
+    with httpx.Client(
+        base_url="http://test",
+        transport=httpx.MockTransport(handler)
+    ) as upstream:
+
+        g = Gateway(cache, upstream, "concurrency-test")
+
+        def worker(_):
+            barrier.wait(timeout=5)
+            return g.query(Query(**PAYLOAD))[1]
+
+        with ThreadPoolExecutor(max_workers=10) as pool:
+            statuses = list(pool.map(worker, range(10)))
+
+        assert len(calls) == 1
+        assert statuses.count("MISS") == 1
+        assert statuses.count("HIT") == 9
+        assert not g.key_locks
