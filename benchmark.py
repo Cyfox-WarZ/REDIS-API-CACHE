@@ -1,5 +1,8 @@
-"""Run with gateway and RAG running. Uses a fresh question per invocation."""
+"""Run against a local gateway with its active RAG_CACHE_VERSION set."""
 import json
+import os
+import redis
+from gateway import Query, cache_key
 import statistics
 import time
 import httpx
@@ -7,6 +10,21 @@ import httpx
 
 def main():
     payload = {'question': 'What was Apple FY2024 revenue in USD millions?', 'tickers': ['AAPL'], 'years': [2024]}
+    version = os.environ.get("RAG_CACHE_VERSION", "")
+    if not version.strip():
+        raise RuntimeError("Set the running gateway's RAG_CACHE_VERSION first.")
+
+    cache = redis.Redis.from_url(
+        os.getenv("REDIS_URL", "redis://127.0.0.1:6379/0"),
+        socket_connect_timeout=2,
+        socket_timeout=2,
+    )
+
+    try:
+        cache.delete(cache_key(Query(**payload), version))
+    finally:
+        cache.close()
+
     with httpx.Client(base_url='http://127.0.0.1:8001', timeout=130, trust_env=False) as client:
         before = client.get('/stats').json()
         t = time.perf_counter()

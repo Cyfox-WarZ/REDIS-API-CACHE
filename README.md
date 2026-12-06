@@ -82,3 +82,14 @@ Complex claims, company attribution and growth calculations
 require further validation. Internal retrieval benchmarks do
 not establish general accuracy. Production authentication
 and automated dataset acquisition remain outside this release.
+
+## v1.2.0 - Repeatable benchmark
+
+The benchmark requires the active RAG_CACHE_VERSION and
+matching REDIS_URL. Only the exact benchmark cache entry
+is deleted before timing. Use an isolated local gateway.
+
+Historical latency measurements apply to the original
+pipeline, not the updated deterministic RAG implementation.
+
+17 gateway tests passed.
