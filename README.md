@@ -51,3 +51,15 @@ Results represent a local repeated-query benchmark, not production throughput.
 - Positive TTL verified.
 - Redis outage handled with HTTP 200 and cache BYPASS.
 - Automatic cache recovery after Redis restart.
+
+## v1.1.0 - Reliability Upgrade
+
+- Cache eligibility requires successful upstream numeric grounding and no answer rejection.
+- Corrupt JSON entries are recoverable through successful upstream refresh.
+- Process-local per-key synchronization prevents redundant concurrent cache fills.
+- Ten concurrent identical cacheable requests required one upstream execution in a controlled regression test.
+- 17 passing automated tests, up from 11.
+
+Synchronization is process-local, not distributed.
+The original 496x benchmark describes identical repeated requests on the earlier release, not general workload acceleration.
+Use Financial RAG Engine v2.2.0 for the updated cache validation contract.
