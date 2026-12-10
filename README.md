@@ -1,10 +1,10 @@
 # Redis API Cache
 
-Local FastAPI cache-aside gateway for the [Financial RAG Engine v2.1.0](https://github.com/Cyfox-WarZ/FINANCIAL-RAG-ENGINE/tree/v2.1.0). The upstream stays unchanged. `POST /query` returns the original structured response and `X-Cache: HIT`, `MISS` or `BYPASS`. `GET /metadata` proxies the upstream; `/stats` exposes process-local counters; `/health` reports gateway liveness and Redis reachability, not upstream readiness.
+Local FastAPI cache-aside gateway for the [Financial RAG Engine](https://github.com/Cyfox-WarZ/FINANCIAL-RAG-ENGINE/tree/streamlit-deployment). `POST /query` returns the original structured response and `X-Cache: HIT`, `MISS` or `BYPASS`. `GET /metadata` proxies the upstream; `/stats` exposes process-local counters; `/health` reports gateway liveness and Redis reachability, not upstream readiness.
 
 ## Run (Windows PowerShell)
 
-Prerequisites: Python 3.12, WSL Redis listening on localhost:6379, and RAG API running at localhost:8000 with its existing index and credentials.
+Prerequisites: Python with the dependencies in `requirements.txt` (verified on Python 3.14), WSL Redis listening on localhost:6379, and RAG API running at localhost:8000 with its existing index and credentials.
 
 ```powershell
 python -m venv .venv
@@ -22,35 +22,33 @@ Invoke-RestMethod http://127.0.0.1:8001/health
 
 ## Design and limitations
 
-Keys hash the exact trimmed question and normalized, order-preserving scope, with a versioned namespace. The whole response is cached, including source evidence and positional citations. Only nonempty cited results with valid citation IDs and no missing pairs are eligible; this is not semantic verification or a guaranteed refusal detector. No transient errors are cached. Redis read errors bypass caching; write errors do not block the answer. TTL expires old entries. Stats reset on process restart. No concurrent-miss coalescing, rate limiting, auth, or production deployment; bind to loopback. `MISS` means a lookup did not return a usable value, not a guarantee the result was stored.
+Keys hash the exact trimmed question and normalized, order-preserving scope, with a versioned namespace. The whole response is cached, including source evidence and positional citations. Only nonempty cited results with valid citation IDs and no missing pairs are eligible; this is not semantic verification or a guaranteed refusal detector. No transient errors are cached. Redis read errors bypass caching; write errors do not block the answer. TTL expires old entries. Stats reset on process restart. Concurrent identical cache fills are coalesced within one gateway process. The gateway is intended for loopback use. It has no rate limiting, authentication, or distributed locking. `MISS` reports that the lookup had no usable value. Successful storage is tracked separately.
 
-Unit tests use fake Redis and mocked upstream HTTP. The live benchmark compares one cold request with 20 warm repetitions, verifies identical payloads and counts upstream requests. Record measured results only after running locally; the cold sample includes any upstream initialization and is not a statistically robust cold-latency distribution. For steady-state results warm the upstream first. 
+## Verification and performance
 
+The 2026-12-11 verification used standalone FastAPI and Redis 8.0.5 in WSL on Windows. Redis ran on loopback with a fresh namespace and a four-second TTL. The live check verified identical direct-API, gateway, and [Financial MCP Server](https://github.com/Cyfox-WarZ/FINANCIAL-MCP-SERVER) payloads for Apple FY2024 revenue, cache expiry, HTTP 503 for unavailable upstream, HTTP 200 with `BYPASS` during Redis outage, and recovery to `MISS` then `HIT`. The unit suite uses fake Redis and mocked HTTP. All 17 tests passed with one Starlette deprecation warning.
 
-## Measured performance
+The API was warmed once before timing. The benchmark cleared only the selected query key before each miss and sent the same query for every hit. Timing covers a local HTTP round trip, Redis I/O, and the already initialized deterministic upstream on misses. It excludes model startup and remote generation.
 
-Local benchmark: one cold request and 20 identical warm requests.
+| Measurement | Samples | Result |
+|---|---:|---:|
+| MISS median | 12 | 9.11 ms |
+| HIT median | 40 | 3.70 ms |
+| HIT p95, nearest rank | 40 | 4.17 ms |
+| Upstream executions | 52 requests | 12 |
+| Identical payloads | 52 requests | 52 |
 
-| Metric | Result |
-|---|---:|
-| Cold latency | 4027.8 ms |
-| Warm median | 8.12 ms |
-| Warm p95 | 10.33 ms |
-| Cold-to-warm speedup | 496.06x |
-| Latency reduction | 99.80% |
-| Warm cache hits | 20/20 |
-| Upstream executions | 1/21 |
+Run the same workload against an isolated gateway with the same `REDIS_URL` and `RAG_CACHE_VERSION` as the server. Warm the RAG API before timing and use a TTL longer than the hit loop.
 
-Results represent a local repeated-query benchmark, not production throughput.
+```powershell
+.\.venv\Scripts\python.exe benchmark.py --miss-samples 12 --hit-samples 40
+```
 
-## Reliability verification
+[Raw benchmark samples](benchmark_results_2026-12-11.json)
 
-- Unit tests passed.
-- Live cache MISS followed by HIT.
-- Citation-preserving response caching.
-- Positive TTL verified.
-- Redis outage handled with HTTP 200 and cache BYPASS.
-- Automatic cache recovery after Redis restart.
+### Historical single-miss benchmark
+
+The original pipeline recorded a 4027.8 ms first miss, an 8.12 ms median and 10.33 ms p95 over 20 identical hits, and one upstream execution across 21 requests. The measured single-miss to hit-median ratio was 496.06× under those conditions.
 
 ## v1.1.0 - Reliability Upgrade
 
