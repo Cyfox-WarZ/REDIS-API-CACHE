@@ -46,6 +46,16 @@ Run the same workload against an isolated gateway with the same `REDIS_URL` and 
 
 [Raw benchmark samples](benchmark_results_2026-12-11.json)
 
+The statement-reconstruction follow-up used another isolated Redis 8.0.5
+namespace with RAG revision `5b4addb`. Microsoft's FY2024 operating cash
+flow and total assets matched the direct API amounts, fiscal year,
+citations, and reconstruction verdict. Each query produced a MISS
+followed by a HIT with byte-identical response bodies. All 17 gateway
+tests passed again with one Starlette deprecation warning.
+The repeated Apple workload ran alongside other checks and measured a
+14.97 ms median across 12 misses and a 5.86 ms median across 40 hits.
+[RAG review results](https://github.com/Cyfox-WarZ/FINANCIAL-RAG-ENGINE/pull/1)
+
 ### Historical single-miss benchmark
 
 The original pipeline recorded a 4027.8 ms first miss, an 8.12 ms median and 10.33 ms p95 over 20 identical hits, and one upstream execution across 21 requests. The measured single-miss to hit-median ratio was 496.06× under those conditions.
