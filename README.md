@@ -1,3 +1,5 @@
+🚀 **[Open the live Streamlit demo](https://financial-rag-engine-u8pxfc6k7dcqjjshxkjgwp.streamlit.app/)**
+
 # Redis API Cache
 
 Local FastAPI cache-aside gateway for the [Financial RAG Engine](https://github.com/Cyfox-WarZ/FINANCIAL-RAG-ENGINE/tree/streamlit-deployment). `POST /query` returns the original structured response and `X-Cache: HIT`, `MISS` or `BYPASS`. `GET /metadata` proxies the upstream; `/stats` exposes process-local counters; `/health` reports gateway liveness and Redis reachability, not upstream readiness.
